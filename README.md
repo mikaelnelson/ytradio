@@ -6,6 +6,8 @@ Music Assistant:
 - A web UI lists **all your YouTube subscriptions**. You tick the ones that count.
 - Every 3 minutes it checks those channels for **live streams** (24/7 streams included,
   Premieres excluded) and **upcoming streams** within a look-ahead window (24 h by default).
+- Opening the web UI (or pressing **Check all now**) checks *every* subscription and lists all
+  that are live, with a ✓ on the ones you selected.
 - It pushes the list to a Home Assistant template sensor through a local webhook.
 - Each entry's `uri` is an **audio-only stream** served by ytradio itself
   (`/live/<video_id>.aac`), so Music Assistant plays it like an internet radio station.

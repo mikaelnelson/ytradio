@@ -166,10 +166,10 @@ class DB:
         ).fetchall()
         return {r["video_id"]: r["state"] for r in rows}
 
-    def active_video_ids(self) -> list[str]:
+    def active_video_ids(self, checked_only: bool = False) -> list[str]:
         rows = self.conn.execute(
             "SELECT v.video_id FROM videos v JOIN channels c ON c.channel_id = v.channel_id "
-            "WHERE v.state IN ('live','upcoming')"
+            "WHERE v.state IN ('live','upcoming')" + (" AND c.checked=1" if checked_only else "")
         ).fetchall()
         return [r["video_id"] for r in rows]
 

@@ -156,6 +156,7 @@ async def state(request: Request):
         },
         "settings": {"lookahead_hours": db.get("lookahead_hours", 24)},
         "items": p.items,
+        "scan": p.scan,
         "live_all": [
             {"video_id": v["video_id"], "channel_id": v["channel_id"], "name": v["channel_title"],
              "title": v["title"], "image": v["thumb"] or v["channel_thumb"],
@@ -261,6 +262,16 @@ async def settings(body: SettingsIn, request: Request):
     db.set("lookahead_hours", body.lookahead_hours)
     request.app.state.poller.poll_soon()
     return {"ok": True}
+
+
+class ScanIn(BaseModel):
+    force: bool = False
+
+
+@app.post("/api/scan")
+async def scan(body: ScanIn, request: Request):
+    """Check every subscription for live streams (opening the page or the button)."""
+    return request.app.state.poller.start_scan(force=body.force)
 
 
 @app.post("/api/poll")

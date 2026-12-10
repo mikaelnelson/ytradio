@@ -27,12 +27,8 @@ LIVE_URL = "https://www.youtube.com/channel/{}/live"
 YT_NS = "{http://www.youtube.com/xml/schemas/2015}"
 CANONICAL = re.compile(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"')
 PROBE_INTERVAL = 15 * 60
-# Subscriptions that aren't checked are only shown in the web UI, so they
-# are checked less often to keep the request rate to YouTube modest.
-OTHER_FEED_INTERVAL = 15 * 60
-OTHER_PROBE_INTERVAL = 60 * 60
-OTHER_FEED_CAP = 320  # per poll; ~1500 channels / 5 polls per 15 min
-OTHER_PROBE_CAP = 80  # per poll; ~1500 channels / 20 polls per hour
+SCAN_CONCURRENCY = 16  # on-demand scan of every subscription
+SCAN_DEBOUNCE = 60  # page loads within this many seconds reuse the last scan
 SUB_SYNC_INTERVAL = 24 * 3600
 STALE_UPCOMING = 2 * 3600  # waiting rooms whose start time passed long ago are hidden
 BROWSER_HEADERS = {
@@ -91,6 +87,8 @@ class Poller:
             "feed_errors": 0,
         }
         self.items: list[dict] = []
+        self.scan: dict = {"running": False, "done": 0, "total": 0, "started": None,
+                           "finished": None, "error": None}
 
     # ------------------------------------------------------------------
 
@@ -141,10 +139,13 @@ class Poller:
                 self.status["error"] = f"Internal error: {e}"
                 raise
             finally:
-                self.items = self._build_items()
-                self.status["live"] = sum(1 for i in self.items if i["state"] == "live")
-                self.status["upcoming"] = sum(1 for i in self.items if i["state"] == "upcoming")
-                await self.push()
+                await self._publish()
+
+    async def _publish(self):
+        self.items = self._build_items()
+        self.status["live"] = sum(1 for i in self.items if i["state"] == "live")
+        self.status["upcoming"] = sum(1 for i in self.items if i["state"] == "upcoming")
+        await self.push()
 
     # discovery ----------------------------------------------------------
 
@@ -168,60 +169,37 @@ class Poller:
         m = CANONICAL.search(r.text)
         return m.group(1) if m else None
 
-    def _due(self, channels, now):
-        """Which channels get their feed read and their /live page probed now.
-
-        Checked channels feed the Echo: feed every poll, probe every
-        PROBE_INTERVAL. All other subscriptions only feed the web UI's
-        "live now" list: feed every OTHER_FEED_INTERVAL, probe every
-        OTHER_PROBE_INTERVAL, oldest first and capped per poll so ~1500
-        channels are spread out instead of hitting YouTube at once.
-        """
-        checked = [c for c in channels if c["checked"]]
-        others = [c for c in channels if not c["checked"]]
-        feed = [c["channel_id"] for c in checked]
-        probe = [c["channel_id"] for c in checked if now - c["last_probe"] > PROBE_INTERVAL]
-        stale_feed = sorted((c for c in others if now - c["last_feed"] > OTHER_FEED_INTERVAL),
-                            key=lambda c: c["last_feed"])
-        stale_probe = sorted((c for c in others if now - c["last_probe"] > OTHER_PROBE_INTERVAL),
-                             key=lambda c: c["last_probe"])
-        feed += [c["channel_id"] for c in stale_feed[:OTHER_FEED_CAP]]
-        probe += [c["channel_id"] for c in stale_probe[:OTHER_PROBE_CAP]]
-        return feed, probe
-
-    async def _find_streams(self):
-        sem = asyncio.Semaphore(8)
+    async def _gather(self, feed_ids, probe_ids, concurrency, progress=None):
+        """Read feeds and /live pages concurrently; returns (feeds, probed)."""
+        sem = asyncio.Semaphore(concurrency)
 
         async def limited(coro):
             async with sem:
-                return await coro
-
-        now = time.time()
-        feed_ids, probe_ids = self._due(self.db.channels(), now)
+                try:
+                    return await coro
+                finally:
+                    if progress is not None:
+                        progress["done"] += 1
 
         feeds = await asyncio.gather(*(limited(self._rss_ids(c)) for c in feed_ids))
-        self.status["feed_errors"] = sum(1 for f in feeds if f is None)
-        if feed_ids and all(f is None for f in feeds):
-            raise httpx.HTTPError("Could not read any channel feed from YouTube")
         probed = await asyncio.gather(*(limited(self._probe_live(c)) for c in probe_ids))
-        # Writes happen between awaits only in one transaction each: one disk
-        # sync per batch instead of one per row (no transaction spans an await).
+        # One transaction per batch: one disk sync instead of one per row.
         with self.db.transaction():
-            for c, f in zip(feed_ids, feeds):
-                if f is not None:
-                    self.db.mark_fed(c, now)
             for c in probe_ids:
                 self.db.mark_probed(c)
+        return feeds, probed
 
+    async def _resolve(self, feeds, probed, active_ids):
+        """Ask videos.list about new candidates and everything live/upcoming."""
         candidates = set()
         for feed in feeds:
             candidates.update(feed or [])
         candidates.update(v for v in probed if v)
         known = self.db.video_states(list(candidates))
-        # Ask about anything new, plus everything currently live or upcoming
-        # (that is how we notice a stream ending or a waiting room going live).
+        # Anything new, plus everything currently live or upcoming (that is
+        # how we notice a stream ending or a waiting room going live).
         ask = {v for v in candidates if v not in known}
-        ask.update(self.db.active_video_ids())
+        ask.update(active_ids)
         if not ask:
             return
         items = await self.google.videos(sorted(ask))
@@ -238,6 +216,53 @@ class Poller:
                      "state": "none", "scheduled_start": None}
                 )
             self.db.prune_videos()
+
+    async def _find_streams(self):
+        """The timed poll: selected channels only (they feed the Echo)."""
+        channels = self.db.checked_channels()
+        now = time.time()
+        feed_ids = [c["channel_id"] for c in channels]
+        probe_ids = [c["channel_id"] for c in channels if now - c["last_probe"] > PROBE_INTERVAL]
+        feeds, probed = await self._gather(feed_ids, probe_ids, 8)
+        self.status["feed_errors"] = sum(1 for f in feeds if f is None)
+        if feed_ids and all(f is None for f in feeds):
+            raise httpx.HTTPError("Could not read any channel feed from YouTube")
+        await self._resolve(feeds, probed, self.db.active_video_ids(checked_only=True))
+
+    # on-demand scan of every subscription (web UI) -----------------------
+
+    def start_scan(self, force: bool = False) -> dict:
+        """Scan all subscriptions in the background, unless one is running
+        or (without force) one finished less than SCAN_DEBOUNCE ago."""
+        s = self.scan
+        recent = s.get("finished") and time.time() - s["finished"] < SCAN_DEBOUNCE
+        if s.get("running") or (recent and not force) or not self.google.signed_in:
+            return s
+        self.scan = {"running": True, "done": 0, "total": 0, "started": time.time(),
+                     "finished": s.get("finished"), "error": None}
+        asyncio.create_task(self._scan_all())
+        return self.scan
+
+    async def _scan_all(self):
+        s = self.scan
+        try:
+            ids = [c["channel_id"] for c in self.db.channels()]
+            s["total"] = 2 * len(ids)  # a feed and a /live page per channel
+            feeds, probed = await self._gather(ids, ids, SCAN_CONCURRENCY, progress=s)
+            async with self.lock:
+                await self._resolve(feeds, probed, self.db.active_video_ids())
+                await self._publish()  # a selected channel may have changed too
+            log.info("scanned %d channels, %d feed errors", len(ids),
+                     sum(1 for f in feeds if f is None))
+        except (NotSignedIn, GoogleError, httpx.HTTPError) as e:
+            s["error"] = str(e) or e.__class__.__name__
+            log.warning("scan failed: %s", s["error"])
+        except Exception as e:
+            s["error"] = f"Internal error: {e}"
+            log.exception("scan crashed")
+        finally:
+            s["running"] = False
+            s["finished"] = time.time()
 
     # output -------------------------------------------------------------
 

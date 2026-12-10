@@ -67,6 +67,11 @@
   .ch input { width: 22px; height: 22px; accent-color: var(--accent); cursor: pointer; }
   .ch img { width: 40px; height: 40px; border-radius: 50%; background: #000; }
   .muted { color: var(--dim); }
+  .pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+           gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .pager label.per { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
+  select { font: inherit; color: var(--text); background: #0d1014; border: 1px solid var(--line);
+           border-radius: 8px; padding: 6px 8px; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -116,10 +121,14 @@
   <section>
     <h2>Live on YouTube now <span id="live-count" class="muted"></span></h2>
     <div class="panel">
+      <div class="toolbar">
+        <button id="scan">Check all now</button>
+        <span id="scan-status" class="muted"></span>
+      </div>
       <div id="items"></div>
-      <p class="muted note">✓ = selected, so it's on the Echo. Selected channels are checked every
-        3 minutes, the rest of your subscriptions about every 15 (a long-running 24/7 stream can
-        take up to an hour to appear). Tap a mark to select or unselect a channel.</p>
+      <p class="muted note">✓ = selected, so it's on the Echo. Tap a mark to select or unselect.
+        All subscriptions are checked when this page opens or you press “Check all now”;
+        selected channels are also checked every 3 minutes in the background.</p>
     </div>
   </section>
 
@@ -149,13 +158,29 @@
         <button id="clear-new" class="hidden">Clear “New”</button>
       </div>
       <div id="channels"></div>
+      <div class="pager" id="pager">
+        <label class="per">Show
+          <select id="per-page">
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="0">All</option>
+          </select>
+          channels per page</label>
+        <div class="row">
+          <button id="prev" aria-label="Previous page">‹ Prev</button>
+          <span id="page-info" class="muted"></span>
+          <button id="next" aria-label="Next page">Next ›</button>
+        </div>
+      </div>
     </div>
   </section>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let S = null, filter = 'all';
+let S = null, filter = 'all', page = 0;
+let perPage = Number(localStorage.getItem('ytradio.perPage') ?? 20);
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {
@@ -216,6 +241,17 @@ function renderStatus() {
                           warns.map((w) => `<div class="warn">${esc(w)}</div>`).join('');
 }
 
+function renderScan() {
+  const s = S.scan;
+  $('scan').disabled = s.running || !S.google.signed_in;
+  let t = '';
+  if (s.running) t = s.total ? `Checking all subscriptions… ${Math.round(100 * s.done / s.total)}%`
+                             : 'Checking all subscriptions…';
+  else if (s.error) t = `Check failed: ${s.error}`;
+  else if (s.finished) t = `All subscriptions checked ${ago(s.finished)}`;
+  $('scan-status').textContent = t;
+}
+
 function renderItems() {
   const live = S.live_all;
   $('live-count').textContent = live.length
@@ -247,13 +283,22 @@ function renderChannels() {
   if (filter === 'checked') list = list.filter((c) => c.checked);
   if (filter === 'new') list = list.filter((c) => c.is_new);
   if (q) list = list.filter((c) => c.title.toLowerCase().includes(q));
+  $('pager').classList.toggle('hidden', !all.length);
   if (!all.length) {
     $('channels').innerHTML = `<span class="muted">${S.google.signed_in
       ? 'No subscriptions loaded yet. Press “Refresh from YouTube”.'
       : 'Sign in to Google to load your subscriptions.'}</span>`;
     return;
   }
-  $('channels').innerHTML = list.map((c) => `
+  const pages = perPage ? Math.max(1, Math.ceil(list.length / perPage)) : 1;
+  page = Math.min(page, pages - 1);
+  const first = perPage ? page * perPage : 0;
+  const shown = perPage ? list.slice(first, first + perPage) : list;
+  $('page-info').textContent = list.length
+    ? `${first + 1}–${first + shown.length} of ${list.length} · page ${page + 1} of ${pages}` : '';
+  $('prev').disabled = page === 0;
+  $('next').disabled = page >= pages - 1;
+  $('channels').innerHTML = shown.map((c) => `
     <label class="ch" data-id="${esc(c.channel_id)}">
       <input type="checkbox" ${c.checked ? 'checked' : ''}>
       <img src="${esc(c.thumb)}" alt="" loading="lazy">
@@ -263,7 +308,7 @@ function renderChannels() {
 
 let lastChannels = '', lastItems = '';
 function render() {
-  renderSetup(); renderStatus();
+  renderSetup(); renderStatus(); renderScan();
   // The page refreshes every 5 s: rebuild the long lists only when they changed.
   const items = JSON.stringify(S.live_all), chans = JSON.stringify(S.channels);
   if (items !== lastItems) { lastItems = items; renderItems(); }
@@ -300,10 +345,18 @@ $('save-look').onclick = (ev) => act(ev.target, async () => {
   $('look-saved').classList.remove('hidden');
   setTimeout(() => $('look-saved').classList.add('hidden'), 2000);
 });
-$('q').oninput = renderChannels;
+$('per-page').value = String(perPage);
+$('per-page').onchange = () => {
+  perPage = Number($('per-page').value); page = 0;
+  localStorage.setItem('ytradio.perPage', perPage);
+  renderChannels();
+};
+$('prev').onclick = () => { page = Math.max(0, page - 1); renderChannels(); };
+$('next').onclick = () => { page += 1; renderChannels(); };
+$('q').oninput = () => { page = 0; renderChannels(); };
 $('filter').onclick = (ev) => {
   const f = ev.target.dataset.f; if (!f) return;
-  filter = f;
+  filter = f; page = 0;
   for (const b of $('filter').children) b.classList.toggle('on', b.dataset.f === f);
   renderChannels();
 };
@@ -325,8 +378,15 @@ $('channels').addEventListener('change', async (ev) => {
   } catch (e) { ev.target.checked = !ev.target.checked; alert(e.message); }
 });
 
-load();
-setInterval(() => { if (!document.hidden) load(); }, 5000);
+$('scan').onclick = (ev) => act(ev.target, () => api('/api/scan', {force: true}));
+
+// Opening the page checks every subscription (the server skips it if a check
+// finished in the last minute). Poll faster while one is running.
+api('/api/scan', {}).catch(() => {}).finally(load);
+(function tick() {
+  if (!document.hidden) load();
+  setTimeout(tick, S && S.scan && S.scan.running ? 1500 : 5000);
+})();
 </script>
 </body>
 </html>
