@@ -282,7 +282,7 @@ class Poller:
         lookahead = float(self.db.get("lookahead_hours", 24)) * 3600
         live, upcoming = [], []
         for v in self.db.active_videos():
-            uri = f"{self.cfg.stream_base}/live/{v['video_id']}.aac"
+            uri = f"{self.cfg.stream_base}/stream/{v['video_id']}.aac"
             base = {
                 "video_id": v["video_id"],
                 "name": v["channel_title"],

@@ -282,7 +282,8 @@ async def poll_now(request: Request):
 
 # audio ----------------------------------------------------------------
 
-@app.api_route("/live/{video_id}.aac", methods=["GET", "HEAD"])
+@app.api_route("/stream/{video_id}.aac", methods=["GET", "HEAD"])
+@app.api_route("/live/{video_id}.aac", methods=["GET", "HEAD"])  # first URL scheme; MA caches per URL
 async def live(video_id: str, request: Request):
     return await request.app.state.streamer.handle(
         video_id, head=request.method == "HEAD",

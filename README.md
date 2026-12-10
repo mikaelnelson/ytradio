@@ -10,7 +10,7 @@ Music Assistant:
   that are live, with a ✓ on the ones you selected.
 - It pushes the list to a Home Assistant template sensor through a local webhook.
 - Each entry's `uri` is an **audio-only stream** served by ytradio itself
-  (`/live/<video_id>.aac`), so Music Assistant plays it like an internet radio station.
+  (`/stream/<video_id>.aac`), so Music Assistant plays it like an internet radio station.
   Tapping a stream that hasn't started plays a short chime.
 
 The audio path is `yt-dlp` (audio-only HLS rendition) → `ffmpeg -c:a copy` → ADTS AAC over
