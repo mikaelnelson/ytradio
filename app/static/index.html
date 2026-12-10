@@ -44,6 +44,13 @@
   .item .t { font-weight: 600; }
   .item .s { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis;
              display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .item.live-row { grid-template-columns: 34px 96px 1fr auto; }
+  .mark { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: 17px; font-weight: 700;
+          line-height: 1; border: 2px solid #3a434e; background: transparent; color: #fff; }
+  .mark.on { background: var(--ok); border-color: var(--ok); }
+  .mark:hover { border-color: var(--ok); }
+  .note { font-size: 13px; margin: 12px 0 0; }
+  a.badge { text-decoration: none; }
   .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
   .badge.live { background: var(--accent); color: #fff; }
   .badge.up { background: #2a313a; color: var(--text); }
@@ -107,8 +114,13 @@
   </section>
 
   <section>
-    <h2>On the Echo now</h2>
-    <div class="panel" id="items"></div>
+    <h2>Live on YouTube now <span id="live-count" class="muted"></span></h2>
+    <div class="panel">
+      <div id="items"></div>
+      <p class="muted note">✓ = selected, so it's on the Echo. Selected channels are checked every
+        3 minutes, the rest of your subscriptions about every 15 (a long-running 24/7 stream can
+        take up to an hour to appear). Tap a mark to select or unselect a channel.</p>
+    </div>
   </section>
 
   <section>
@@ -205,15 +217,21 @@ function renderStatus() {
 }
 
 function renderItems() {
-  if (!S.items.length) {
-    $('items').innerHTML = '<span class="muted">Nobody is live. The Echo shows “Nothing to show.”</span>';
+  const live = S.live_all;
+  $('live-count').textContent = live.length
+    ? `· ${live.length} live, ${live.filter((l) => l.checked).length} selected` : '';
+  if (!live.length) {
+    $('items').innerHTML = '<span class="muted">None of your subscriptions are live right now.</span>';
     return;
   }
-  $('items').innerHTML = S.items.map((i) => `
-    <div class="item">
-      <img src="${esc(i.image)}" alt="" loading="lazy">
-      <div><div class="t">${esc(i.name)}</div><div class="s">${esc(i.subtitle)}</div></div>
-      <span class="badge ${i.state === 'live' ? 'live' : 'up'}">${esc(i.meta)}</span>
+  $('items').innerHTML = live.map((l) => `
+    <div class="item live-row">
+      <button class="mark ${l.checked ? 'on' : ''}" data-id="${esc(l.channel_id)}"
+              title="${l.checked ? 'Selected: on the Echo. Tap to unselect.' : 'Not selected. Tap to put it on the Echo.'}"
+              aria-pressed="${l.checked}">${l.checked ? '✓' : ''}</button>
+      <img src="${esc(l.image)}" alt="" loading="lazy">
+      <div><div class="t">${esc(l.name)}</div><div class="s">${esc(l.title)}</div></div>
+      <a class="badge live" href="https://www.youtube.com/watch?v=${esc(l.video_id)}" target="_blank" rel="noopener">● LIVE</a>
     </div>`).join('');
 }
 
@@ -247,7 +265,7 @@ let lastChannels = '', lastItems = '';
 function render() {
   renderSetup(); renderStatus();
   // The page refreshes every 5 s: rebuild the long lists only when they changed.
-  const items = JSON.stringify(S.items), chans = JSON.stringify(S.channels);
+  const items = JSON.stringify(S.live_all), chans = JSON.stringify(S.channels);
   if (items !== lastItems) { lastItems = items; renderItems(); }
   if (chans !== lastChannels) { lastChannels = chans; renderChannels(); }
   if (document.activeElement !== $('look')) $('look').value = S.settings.lookahead_hours;
@@ -289,6 +307,15 @@ $('filter').onclick = (ev) => {
   for (const b of $('filter').children) b.classList.toggle('on', b.dataset.f === f);
   renderChannels();
 };
+$('items').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('.mark'); if (!b) return;
+  const on = !b.classList.contains('on');
+  b.disabled = true;
+  try {
+    await api(`/api/channels/${encodeURIComponent(b.dataset.id)}`, {checked: on});
+    await load();
+  } catch (e) { alert(e.message); } finally { b.disabled = false; }
+});
 $('channels').addEventListener('change', async (ev) => {
   const row = ev.target.closest('.ch'); if (!row) return;
   const c = S.channels.find((x) => x.channel_id === row.dataset.id);

@@ -27,6 +27,12 @@ LIVE_URL = "https://www.youtube.com/channel/{}/live"
 YT_NS = "{http://www.youtube.com/xml/schemas/2015}"
 CANONICAL = re.compile(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"')
 PROBE_INTERVAL = 15 * 60
+# Subscriptions that aren't checked are only shown in the web UI, so they
+# are checked less often to keep the request rate to YouTube modest.
+OTHER_FEED_INTERVAL = 15 * 60
+OTHER_PROBE_INTERVAL = 60 * 60
+OTHER_FEED_CAP = 320  # per poll; ~1500 channels / 5 polls per 15 min
+OTHER_PROBE_CAP = 80  # per poll; ~1500 channels / 20 polls per hour
 SUB_SYNC_INTERVAL = 24 * 3600
 STALE_UPCOMING = 2 * 3600  # waiting rooms whose start time passed long ago are hidden
 BROWSER_HEADERS = {
@@ -162,27 +168,49 @@ class Poller:
         m = CANONICAL.search(r.text)
         return m.group(1) if m else None
 
+    def _due(self, channels, now):
+        """Which channels get their feed read and their /live page probed now.
+
+        Checked channels feed the Echo: feed every poll, probe every
+        PROBE_INTERVAL. All other subscriptions only feed the web UI's
+        "live now" list: feed every OTHER_FEED_INTERVAL, probe every
+        OTHER_PROBE_INTERVAL, oldest first and capped per poll so ~1500
+        channels are spread out instead of hitting YouTube at once.
+        """
+        checked = [c for c in channels if c["checked"]]
+        others = [c for c in channels if not c["checked"]]
+        feed = [c["channel_id"] for c in checked]
+        probe = [c["channel_id"] for c in checked if now - c["last_probe"] > PROBE_INTERVAL]
+        stale_feed = sorted((c for c in others if now - c["last_feed"] > OTHER_FEED_INTERVAL),
+                            key=lambda c: c["last_feed"])
+        stale_probe = sorted((c for c in others if now - c["last_probe"] > OTHER_PROBE_INTERVAL),
+                             key=lambda c: c["last_probe"])
+        feed += [c["channel_id"] for c in stale_feed[:OTHER_FEED_CAP]]
+        probe += [c["channel_id"] for c in stale_probe[:OTHER_PROBE_CAP]]
+        return feed, probe
+
     async def _find_streams(self):
-        channels = self.db.checked_channels()
-        ids = [c["channel_id"] for c in channels]
         sem = asyncio.Semaphore(8)
 
         async def limited(coro):
             async with sem:
                 return await coro
 
-        feeds = await asyncio.gather(*(limited(self._rss_ids(c)) for c in ids))
-        self.status["feed_errors"] = sum(1 for f in feeds if f is None)
-        if ids and all(f is None for f in feeds):
-            raise httpx.HTTPError("Could not read any channel feed from YouTube")
-
         now = time.time()
-        due = [c["channel_id"] for c in channels if now - c["last_probe"] > PROBE_INTERVAL]
-        probed = await asyncio.gather(*(limited(self._probe_live(c)) for c in due))
+        feed_ids, probe_ids = self._due(self.db.channels(), now)
+
+        feeds = await asyncio.gather(*(limited(self._rss_ids(c)) for c in feed_ids))
+        self.status["feed_errors"] = sum(1 for f in feeds if f is None)
+        if feed_ids and all(f is None for f in feeds):
+            raise httpx.HTTPError("Could not read any channel feed from YouTube")
+        probed = await asyncio.gather(*(limited(self._probe_live(c)) for c in probe_ids))
         # Writes happen between awaits only in one transaction each: one disk
         # sync per batch instead of one per row (no transaction spans an await).
         with self.db.transaction():
-            for c in due:
+            for c, f in zip(feed_ids, feeds):
+                if f is not None:
+                    self.db.mark_fed(c, now)
+            for c in probe_ids:
                 self.db.mark_probed(c)
 
         candidates = set()
@@ -193,7 +221,7 @@ class Poller:
         # Ask about anything new, plus everything currently live or upcoming
         # (that is how we notice a stream ending or a waiting room going live).
         ask = {v for v in candidates if v not in known}
-        ask.update(self.db.active_video_ids(ids))
+        ask.update(self.db.active_video_ids())
         if not ask:
             return
         items = await self.google.videos(sorted(ask))

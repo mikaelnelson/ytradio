@@ -53,6 +53,8 @@ class DB:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(channels)")}
         if "missing" not in cols:
             self.conn.execute("ALTER TABLE channels ADD COLUMN missing INTEGER NOT NULL DEFAULT 0")
+        if "last_feed" not in cols:
+            self.conn.execute("ALTER TABLE channels ADD COLUMN last_feed REAL NOT NULL DEFAULT 0")
 
     @contextmanager
     def transaction(self):
@@ -145,6 +147,9 @@ class DB:
     def clear_new(self) -> None:
         self.conn.execute("UPDATE channels SET is_new=0")
 
+    def mark_fed(self, channel_id: str, when: float) -> None:
+        self.conn.execute("UPDATE channels SET last_feed=? WHERE channel_id=?", (when, channel_id))
+
     def mark_probed(self, channel_id: str) -> None:
         self.conn.execute(
             "UPDATE channels SET last_probe=? WHERE channel_id=?", (time.time(), channel_id)
@@ -161,16 +166,21 @@ class DB:
         ).fetchall()
         return {r["video_id"]: r["state"] for r in rows}
 
-    def active_video_ids(self, channel_ids: list[str]) -> list[str]:
-        if not channel_ids:
-            return []
-        q = ",".join("?" * len(channel_ids))
+    def active_video_ids(self) -> list[str]:
         rows = self.conn.execute(
-            f"SELECT video_id FROM videos WHERE state IN ('live','upcoming') "
-            f"AND channel_id IN ({q})",
-            channel_ids,
+            "SELECT v.video_id FROM videos v JOIN channels c ON c.channel_id = v.channel_id "
+            "WHERE v.state IN ('live','upcoming')"
         ).fetchall()
         return [r["video_id"] for r in rows]
+
+    def all_live(self) -> list[sqlite3.Row]:
+        """Every live stream among all subscriptions, checked or not."""
+        return self.conn.execute(
+            "SELECT v.video_id, v.title, v.thumb, c.channel_id, c.title AS channel_title, "
+            "c.thumb AS channel_thumb, c.checked "
+            "FROM videos v JOIN channels c ON c.channel_id = v.channel_id "
+            "WHERE v.state = 'live' ORDER BY c.checked DESC, c.title COLLATE NOCASE"
+        ).fetchall()
 
     def upsert_video(self, v: dict) -> None:
         self.conn.execute(

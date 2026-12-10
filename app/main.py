@@ -156,6 +156,12 @@ async def state(request: Request):
         },
         "settings": {"lookahead_hours": db.get("lookahead_hours", 24)},
         "items": p.items,
+        "live_all": [
+            {"video_id": v["video_id"], "channel_id": v["channel_id"], "name": v["channel_title"],
+             "title": v["title"], "image": v["thumb"] or v["channel_thumb"],
+             "checked": bool(v["checked"])}
+            for v in db.all_live()
+        ],
         "channels": [
             {"channel_id": c["channel_id"], "title": c["title"], "thumb": c["thumb"],
              "checked": bool(c["checked"]), "is_new": bool(c["is_new"])}
