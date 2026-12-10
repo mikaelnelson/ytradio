@@ -155,7 +155,6 @@ class Poller:
             )
         except httpx.HTTPError:
             return None
-        self.db.mark_probed(channel_id)
         m = CANONICAL.search(r.text)
         return m.group(1) if m else None
 
@@ -176,6 +175,11 @@ class Poller:
         now = time.time()
         due = [c["channel_id"] for c in channels if now - c["last_probe"] > PROBE_INTERVAL]
         probed = await asyncio.gather(*(limited(self._probe_live(c)) for c in due))
+        # Writes happen between awaits only in one transaction each: one disk
+        # sync per batch instead of one per row (no transaction spans an await).
+        with self.db.transaction():
+            for c in due:
+                self.db.mark_probed(c)
 
         candidates = set()
         for feed in feeds:
@@ -190,17 +194,18 @@ class Poller:
             return
         items = await self.google.videos(sorted(ask))
         seen = set()
-        for it in items:
-            v = classify(it)
-            seen.add(v["video_id"])
-            self.db.upsert_video(v)
-        # Deleted or private videos are simply missing from the answer.
-        for vid in ask - seen:
-            self.db.upsert_video(
-                {"video_id": vid, "channel_id": "", "title": "", "thumb": "",
-                 "state": "none", "scheduled_start": None}
-            )
-        self.db.prune_videos()
+        with self.db.transaction():
+            for it in items:
+                v = classify(it)
+                seen.add(v["video_id"])
+                self.db.upsert_video(v)
+            # Deleted or private videos are simply missing from the answer.
+            for vid in ask - seen:
+                self.db.upsert_video(
+                    {"video_id": vid, "channel_id": "", "title": "", "thumb": "",
+                     "state": "none", "scheduled_start": None}
+                )
+            self.db.prune_videos()
 
     # output -------------------------------------------------------------
 

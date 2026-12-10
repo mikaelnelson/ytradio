@@ -7,6 +7,7 @@ thread, so there is no concurrent access to guard against.
 import json
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
@@ -43,7 +44,21 @@ class DB:
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
+        # WAL + NORMAL syncs at checkpoints, not on every commit. Each sync on
+        # Unraid's /mnt/user (FUSE) is slow, and this runs on the event loop.
+        self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+
+    @contextmanager
+    def transaction(self):
+        """Group many writes into one commit (one sync instead of hundreds)."""
+        self.conn.execute("BEGIN")
+        try:
+            yield
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        self.conn.execute("COMMIT")
 
     # settings -----------------------------------------------------------
 
@@ -79,6 +94,10 @@ class DB:
         New channels arrive unchecked and marked new; channels no longer
         subscribed are dropped with their check mark. Returns counts.
         """
+        with self.transaction():
+            return self._replace_subscriptions(subs)
+
+    def _replace_subscriptions(self, subs: list[dict]) -> dict:
         known = {r["channel_id"] for r in self.conn.execute("SELECT channel_id FROM channels")}
         current = {s["channel_id"] for s in subs}
         first_sync = not known
