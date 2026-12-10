@@ -104,7 +104,7 @@ async def lifespan(app: FastAPI):
         os.environ.get("YTR_GOOGLE_CLIENT_SECRET", ""),
     )
     app.state.poller = Poller(db, app.state.google, http, cfg)
-    app.state.streamer = Streamer()
+    app.state.streamer = Streamer(db)
     app.state.signin_task = None
 
     async def start():
@@ -284,7 +284,10 @@ async def poll_now(request: Request):
 
 @app.api_route("/live/{video_id}.aac", methods=["GET", "HEAD"])
 async def live(video_id: str, request: Request):
-    return await request.app.state.streamer.handle(video_id, head=request.method == "HEAD")
+    return await request.app.state.streamer.handle(
+        video_id, head=request.method == "HEAD",
+        want_icy=request.headers.get("icy-metadata") == "1",
+    )
 
 
 @app.get("/healthz")

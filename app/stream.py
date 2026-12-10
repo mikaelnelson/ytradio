@@ -35,10 +35,36 @@ NOT_LIVE_MESSAGES = (
 )
 
 
+ICY_METAINT = 16000  # bytes of audio between ICY metadata blocks
+LIVE_DATE_SUFFIX = re.compile(r"\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")  # yt-dlp adds it to live titles
+
+
+def icy_block(text: str) -> bytes:
+    """One ICY metadata block: a length byte (in 16-byte units), then the text."""
+    data = f"StreamTitle='{text.replace(chr(39), chr(8217))}';".encode()[: 255 * 16]
+    pad = -len(data) % 16
+    return bytes([(len(data) + pad) // 16]) + data + b"\0" * pad
+
+
 class Streamer:
-    def __init__(self):
+    def __init__(self, db=None):
+        self.db = db
         self._cache: dict[str, tuple[float, dict]] = {}
         self.last_error = None
+
+    def names(self, video_id: str, info: dict) -> tuple[str, str]:
+        """(channel, stream title) for the player: ours first, then yt-dlp's."""
+        if self.db is not None:
+            row = self.db.conn.execute(
+                "SELECT v.title, c.title AS channel FROM videos v "
+                "LEFT JOIN channels c ON c.channel_id = v.channel_id WHERE v.video_id=?",
+                (video_id,),
+            ).fetchone()
+            if row and row["title"] and row["channel"]:
+                return row["channel"], row["title"]
+        channel = info.get("channel") or info.get("uploader") or "YouTube"
+        title = LIVE_DATE_SUFFIX.sub("", info.get("title") or video_id)
+        return channel, title
 
     async def _info(self, video_id: str) -> dict:
         hit = self._cache.get(video_id)
@@ -69,7 +95,7 @@ class Streamer:
         self._cache[video_id] = (time.time(), info)
         return info
 
-    async def handle(self, video_id: str, head: bool):
+    async def handle(self, video_id: str, head: bool, want_icy: bool = False):
         if not VIDEO_ID.match(video_id):
             raise HTTPException(404)
         try:
@@ -83,8 +109,15 @@ class Streamer:
             # Upcoming, ended, or a normal video: a short chime, then nothing.
             return FileResponse(CHIME, media_type="audio/aac")
 
+        # Music Assistant names a URL stream after its ICY station name and
+        # shows the ICY StreamTitle as now playing ("Artist - Title").
+        channel, title = self.names(video_id, info)
+        headers = {"Cache-Control": "no-store", "icy-name": channel, "icy-description": title}
+        if want_icy:
+            headers["icy-metaint"] = str(ICY_METAINT)
+        headers = {k: v.encode("latin-1", "replace").decode("latin-1") for k, v in headers.items()}
         if head:
-            return Response(media_type="audio/aac")
+            return Response(media_type="audio/aac", headers=headers)
 
         # yt-dlp's own HLS downloader copes with YouTube's segments (fMP4 named
         # .ts, which ffmpeg's HLS demuxer rejects); ffmpeg only repackages the
@@ -102,13 +135,26 @@ class Streamer:
         log.info("streaming %s", video_id)
         self.last_error = None
 
+        meta = icy_block(f"{channel} - {title}")
+
         async def body():
+            until_meta = ICY_METAINT
             try:
                 while True:
                     chunk = await proc.stdout.read(16384)
                     if not chunk:
                         break
-                    yield chunk
+                    if not want_icy:
+                        yield chunk
+                        continue
+                    # Interleave a metadata block every ICY_METAINT audio bytes.
+                    while chunk:
+                        part, chunk = chunk[:until_meta], chunk[until_meta:]
+                        until_meta -= len(part)
+                        yield part
+                        if until_meta == 0:
+                            yield meta
+                            until_meta = ICY_METAINT
             finally:
                 # SIGKILL the whole group (bash, yt-dlp, yt-dlp's ffmpeg, our
                 # ffmpeg): after the listener leaves, ffmpeg sits blocked
@@ -122,6 +168,4 @@ class Streamer:
                 log.info("stream %s closed", video_id)
                 await proc.wait()
 
-        return StreamingResponse(
-            body(), media_type="audio/aac", headers={"Cache-Control": "no-store", "icy-name": video_id}
-        )
+        return StreamingResponse(body(), media_type="audio/aac", headers=headers)
