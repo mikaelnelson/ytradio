@@ -105,7 +105,11 @@ class Poller:
 
     async def sync_subscriptions(self) -> dict:
         subs = await self.google.subscriptions()
-        result = self.db.replace_subscriptions(subs)
+        # The first sync that combines every sort order brings back hundreds
+        # of channels the old single-order sync never saw: not new subscriptions.
+        backfill = not self.db.get("union_sync_done")
+        result = self.db.replace_subscriptions(subs, mark_new=not backfill)
+        self.db.set("union_sync_done", True)
         now = time.time()
         self.db.set("last_sync", now)
         self.status["last_sync"] = now

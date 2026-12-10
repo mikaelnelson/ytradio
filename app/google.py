@@ -185,27 +185,41 @@ class Google:
 
     # API calls ----------------------------------------------------------
 
-    async def subscriptions(self) -> list[dict]:
-        subs, page = [], None
+    async def _subscription_pages(self, params: dict, into: dict) -> None:
+        page = None
         while True:
-            params = {"part": "snippet", "mine": "true", "maxResults": 50, "order": "alphabetical"}
+            p = {"part": "snippet", "maxResults": 50, **params}
             if page:
-                params["pageToken"] = page
-            body = await self._get("subscriptions", params)
+                p["pageToken"] = page
+            body = await self._get("subscriptions", p)
             for it in body.get("items", []):
                 sn = it["snippet"]
                 thumbs = sn.get("thumbnails", {})
-                thumb = (thumbs.get("medium") or thumbs.get("default") or {}).get("url", "")
-                subs.append(
-                    {
-                        "channel_id": sn["resourceId"]["channelId"],
-                        "title": sn.get("title", ""),
-                        "thumb": thumb,
-                    }
-                )
+                into[sn["resourceId"]["channelId"]] = {
+                    "channel_id": sn["resourceId"]["channelId"],
+                    "title": sn.get("title", ""),
+                    "thumb": (thumbs.get("medium") or thumbs.get("default") or {}).get("url", ""),
+                }
             page = body.get("nextPageToken")
             if not page:
-                return subs
+                return
+
+    async def subscriptions(self) -> list[dict]:
+        """As many subscriptions as the API will reveal.
+
+        subscriptions.list stops after about 1000 results whatever the
+        account has, and reports that number as the total. Each sort order
+        stops at a different 1000, so the union of every order, asked both as
+        mine=true and by our channel ID, gets far more (about 120 units).
+        """
+        found: dict[str, dict] = {}
+        me = await self._get("channels", {"part": "id", "mine": "true"})
+        own = [it["id"] for it in me.get("items", [])]
+        for order in ("alphabetical", "relevance", "unread"):
+            await self._subscription_pages({"mine": "true", "order": order}, found)
+            for cid in own:
+                await self._subscription_pages({"channelId": cid, "order": order}, found)
+        return list(found.values())
 
     async def videos(self, video_ids: list[str]) -> list[dict]:
         out = []

@@ -89,5 +89,7 @@ Any other card or script can play an entry with `music_assistant.play_media` and
 - New candidates, plus anything currently live or upcoming, go to `videos.list`
   (1 quota unit per 50 videos). Ordinary uploads are remembered and never asked about again.
 
-The subscription list costs 1 unit per 50 channels and reloads once a day or on demand.
+The subscription list reloads once a day or on demand. YouTube's API reveals only about 1000
+subscriptions per query, so ytradio combines every sort order (about 120 units for ~1500 channels);
+a channel is dropped only after 3 syncs in a row without it.
 Normal use stays far below the free 10,000 units a day.

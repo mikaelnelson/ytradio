@@ -10,6 +10,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+MISSING_LIMIT = 3
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -48,6 +50,9 @@ class DB:
         # Unraid's /mnt/user (FUSE) is slow, and this runs on the event loop.
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(channels)")}
+        if "missing" not in cols:
+            self.conn.execute("ALTER TABLE channels ADD COLUMN missing INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def transaction(self):
@@ -88,25 +93,25 @@ class DB:
             "SELECT * FROM channels WHERE checked=1 ORDER BY title COLLATE NOCASE"
         ).fetchall()
 
-    def replace_subscriptions(self, subs: list[dict]) -> dict:
+    def replace_subscriptions(self, subs: list[dict], mark_new: bool = True) -> dict:
         """Make the channel table match the subscription list.
 
         New channels arrive unchecked and marked new; channels no longer
         subscribed are dropped with their check mark. Returns counts.
         """
         with self.transaction():
-            return self._replace_subscriptions(subs)
+            return self._replace_subscriptions(subs, mark_new)
 
-    def _replace_subscriptions(self, subs: list[dict]) -> dict:
+    def _replace_subscriptions(self, subs: list[dict], mark_new: bool) -> dict:
         known = {r["channel_id"] for r in self.conn.execute("SELECT channel_id FROM channels")}
         current = {s["channel_id"] for s in subs}
-        first_sync = not known
+        first_sync = not known or not mark_new
         now = time.time()
         added = 0
         for s in subs:
             if s["channel_id"] in known:
                 self.conn.execute(
-                    "UPDATE channels SET title=?, thumb=? WHERE channel_id=?",
+                    "UPDATE channels SET title=?, thumb=?, missing=0 WHERE channel_id=?",
                     (s["title"], s["thumb"], s["channel_id"]),
                 )
             else:
@@ -117,11 +122,19 @@ class DB:
                     (s["channel_id"], s["title"], s["thumb"], 0 if first_sync else 1, now),
                 )
                 added += 1
-        removed = known - current
-        for cid in removed:
-            self.conn.execute("DELETE FROM channels WHERE channel_id=?", (cid,))
-            self.conn.execute("DELETE FROM videos WHERE channel_id=?", (cid,))
-        return {"total": len(current), "added": added, "removed": len(removed)}
+        # The API hides part of large subscription lists, and which part varies
+        # between syncs. Only drop a channel after MISSING_LIMIT syncs in a
+        # row without it, so a check mark isn't lost to a fluke.
+        removed = 0
+        for cid in known - current:
+            self.conn.execute("UPDATE channels SET missing = missing + 1 WHERE channel_id=?", (cid,))
+            row = self.conn.execute("SELECT missing FROM channels WHERE channel_id=?", (cid,)).fetchone()
+            if row["missing"] >= MISSING_LIMIT:
+                self.conn.execute("DELETE FROM channels WHERE channel_id=?", (cid,))
+                self.conn.execute("DELETE FROM videos WHERE channel_id=?", (cid,))
+                removed += 1
+        total = self.conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
+        return {"total": total, "added": added, "removed": removed}
 
     def set_checked(self, channel_id: str, checked: bool) -> None:
         self.conn.execute(
