@@ -44,7 +44,7 @@
   .item .t { font-weight: 600; }
   .item .s { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis;
              display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .item.live-row { grid-template-columns: 96px 1fr auto auto; }
+  .item.live-row { grid-template-columns: 96px 1fr auto; }
   .sub { min-width: 118px; padding: 8px 14px; border-radius: 999px; border: 0; font-size: 13px;
          font-weight: 700; letter-spacing: .03em; background: #f1f1f1; color: #0f0f0f; }
   .sub:hover { background: #d9d9d9; }
@@ -62,10 +62,9 @@
   .seg button:first-child { border-radius: 8px 0 0 8px; }
   .seg button:last-child { border-radius: 0 8px 8px 0; }
   .seg button.on { background: #3a434e; }
-  .ch { display: grid; grid-template-columns: 28px 40px 1fr; gap: 12px; align-items: center;
-        padding: 8px 4px; border-bottom: 1px solid var(--line); cursor: pointer; user-select: none; }
+  .ch { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center;
+        padding: 8px 4px; border-bottom: 1px solid var(--line); }
   .ch:last-child { border-bottom: 0; }
-  .ch input { width: 22px; height: 22px; accent-color: var(--accent); cursor: pointer; }
   .ch img { width: 40px; height: 40px; border-radius: 50%; background: #000; }
   .muted { color: var(--dim); }
   .pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
@@ -152,7 +151,7 @@
         <input id="q" type="search" placeholder="Search channels">
         <div class="seg" id="filter">
           <button data-f="all" class="on">All</button>
-          <button data-f="checked">Checked</button>
+          <button data-f="checked">Subscribed</button>
           <button data-f="new">New</button>
         </div>
         <button id="refresh">Refresh from YouTube</button>
@@ -265,11 +264,25 @@ function renderItems() {
     <div class="item live-row">
       <img src="${esc(l.image)}" alt="" loading="lazy">
       <div><div class="t">${esc(l.name)}</div><div class="s">${esc(l.title)}</div></div>
-      <a class="badge live" href="https://www.youtube.com/watch?v=${esc(l.video_id)}" target="_blank" rel="noopener">● LIVE</a>
-      <button class="sub ${l.checked ? 'on' : ''}" data-id="${esc(l.channel_id)}"
-              title="${l.checked ? 'On the Echo. Tap to remove it.' : 'Tap to put this channel on the Echo.'}"
-              aria-pressed="${l.checked}">${l.checked ? 'SUBSCRIBED' : 'SUBSCRIBE'}</button>
+      ${subButton(l.channel_id, l.checked)}
     </div>`).join('');
+}
+
+function subButton(id, on) {
+  return `<button class="sub ${on ? 'on' : ''}" data-id="${esc(id)}" aria-pressed="${on}"
+    title="${on ? 'On the Echo. Tap to remove it.' : 'Tap to put this channel on the Echo.'}"
+    >${on ? 'SUBSCRIBED' : 'SUBSCRIBE'}</button>`;
+}
+
+// One handler for every SUBSCRIBE/SUBSCRIBED button, in either list.
+async function toggleSub(ev) {
+  const b = ev.target.closest('.sub'); if (!b) return;
+  const on = !b.classList.contains('on');
+  b.disabled = true;
+  try {
+    await api(`/api/channels/${encodeURIComponent(b.dataset.id)}`, {checked: on});
+    await load();
+  } catch (e) { alert(e.message); } finally { b.disabled = false; }
 }
 
 function renderChannels() {
@@ -277,7 +290,7 @@ function renderChannels() {
   const all = S.channels;
   const checked = all.filter((c) => c.checked).length;
   const fresh = all.filter((c) => c.is_new).length;
-  $('count').textContent = all.length ? `· ${checked} of ${all.length} checked` : '';
+  $('count').textContent = all.length ? `· ${checked} of ${all.length} subscribed` : '';
   $('clear-new').classList.toggle('hidden', !fresh);
   $('filter').querySelector('[data-f=new]').textContent = fresh ? `New (${fresh})` : 'New';
   let list = all;
@@ -300,11 +313,11 @@ function renderChannels() {
   $('prev').disabled = page === 0;
   $('next').disabled = page >= pages - 1;
   $('channels').innerHTML = shown.map((c) => `
-    <label class="ch" data-id="${esc(c.channel_id)}">
-      <input type="checkbox" ${c.checked ? 'checked' : ''}>
+    <div class="ch">
       <img src="${esc(c.thumb)}" alt="" loading="lazy">
       <span>${esc(c.title)}${c.is_new ? '<span class="badge new">New</span>' : ''}</span>
-    </label>`).join('') || '<span class="muted">No channels match.</span>';
+      ${subButton(c.channel_id, c.checked)}
+    </div>`).join('') || '<span class="muted">No channels match.</span>';
 }
 
 let lastChannels = '', lastItems = '';
@@ -361,23 +374,8 @@ $('filter').onclick = (ev) => {
   for (const b of $('filter').children) b.classList.toggle('on', b.dataset.f === f);
   renderChannels();
 };
-$('items').addEventListener('click', async (ev) => {
-  const b = ev.target.closest('.sub'); if (!b) return;
-  const on = !b.classList.contains('on');
-  b.disabled = true;
-  try {
-    await api(`/api/channels/${encodeURIComponent(b.dataset.id)}`, {checked: on});
-    await load();
-  } catch (e) { alert(e.message); } finally { b.disabled = false; }
-});
-$('channels').addEventListener('change', async (ev) => {
-  const row = ev.target.closest('.ch'); if (!row) return;
-  const c = S.channels.find((x) => x.channel_id === row.dataset.id);
-  try {
-    await api(`/api/channels/${encodeURIComponent(row.dataset.id)}`, {checked: ev.target.checked});
-    c.checked = ev.target.checked; c.is_new = false; renderChannels();
-  } catch (e) { ev.target.checked = !ev.target.checked; alert(e.message); }
-});
+$('items').addEventListener('click', toggleSub);
+$('channels').addEventListener('click', toggleSub);
 
 $('scan').onclick = (ev) => act(ev.target, () => api('/api/scan', {force: true}));
 
