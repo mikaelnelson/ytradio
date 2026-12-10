@@ -1,0 +1,8 @@
+.venv
+.git
+.github
+reference
+unraid
+ha
+**/__pycache__
+*.md

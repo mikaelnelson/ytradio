@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>ytradio</Name>
+  <Repository>ghcr.io/mikaelnelson/ytradio:latest</Repository>
+  <Registry>https://github.com/mikaelnelson/ytradio/pkgs/container/ytradio</Registry>
+  <Network>arrnet</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/mikaelnelson/ytradio/issues</Support>
+  <Project>https://github.com/mikaelnelson/ytradio</Project>
+  <Overview>Lists which of your chosen YouTube subscriptions are live or about to be, pushes the list to Home Assistant, and serves each live stream as an audio-only radio stream for Music Assistant.</Overview>
+  <Category>MediaServer:Music Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/mikaelnelson/ytradio/main/unraid/ytradio.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/mikaelnelson/ytradio/main/unraid/icon.png</Icon>
+  <ExtraParams>--init</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Web UI / stream port" Target="8080" Default="8797" Mode="tcp" Description="Web UI and audio streams." Type="Port" Display="always" Required="true" Mask="false">8797</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/ytradio" Mode="rw" Description="Database: Google sign-in, channel picks, settings." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/ytradio</Config>
+  <Config Name="Stream base URL" Target="YTR_STREAM_BASE_URL" Default="http://192.168.1.2:8797" Mode="" Description="How Music Assistant reaches this container. Use the host IP and the port above." Type="Variable" Display="always" Required="true" Mask="false">http://192.168.1.2:8797</Config>
+  <Config Name="Home Assistant URL" Target="YTR_HA_URL" Default="" Mode="" Description="e.g. http://192.168.1.218:8123" Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="Home Assistant webhook ID" Target="YTR_HA_WEBHOOK_ID" Default="" Mode="" Description="The webhook_id of the ytradio template sensor in Home Assistant." Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Google client ID" Target="YTR_GOOGLE_CLIENT_ID" Default="" Mode="" Description="Optional: can also be entered in the web UI." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Google client secret" Target="YTR_GOOGLE_CLIENT_SECRET" Default="" Mode="" Description="Optional: can also be entered in the web UI." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Poll interval (seconds)" Target="YTR_POLL_SECONDS" Default="180" Mode="" Description="How often checked channels are checked." Type="Variable" Display="advanced" Required="false" Mask="false">180</Config>
+  <Config Name="Time zone" Target="TZ" Default="America/Chicago" Mode="" Description="For upcoming start times." Type="Variable" Display="advanced" Required="false" Mask="false">America/Chicago</Config>
+</Container>

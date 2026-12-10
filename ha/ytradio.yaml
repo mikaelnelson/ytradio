@@ -1,0 +1,31 @@
+# Home Assistant side of ytradio: a trigger-based template sensor fed by the
+# ytradio service through a local-only webhook.
+#
+# Put this under `template:` in configuration.yaml (or drop the file into a
+# packages folder), add `ytradio_webhook_id: <id>` to secrets.yaml, and use the
+# same id as YTR_HA_WEBHOOK_ID in the container. Then reload Template entities.
+#
+# State: how many streams are live. Attributes:
+#   items     list of {name, subtitle, meta, uri, image, state} for touch-music-card
+#   upcoming  how many upcoming streams are in the list
+#   status    ok | error
+#   error     what went wrong, empty when fine
+#   updated   when ytradio last pushed
+
+template:
+  - triggers:
+      - trigger: webhook
+        webhook_id: !secret ytradio_webhook_id
+        allowed_methods: [POST]
+        local_only: true
+    sensor:
+      - name: YouTube live
+        unique_id: ytradio_youtube_live
+        icon: mdi:youtube
+        state: "{{ trigger.json.live | int(0) }}"
+        attributes:
+          items: "{{ trigger.json['items'] }}"
+          upcoming: "{{ trigger.json.upcoming | int(0) }}"
+          status: "{{ trigger.json.status }}"
+          error: "{{ trigger.json.error }}"
+          updated: "{{ trigger.json.updated }}"
