@@ -110,16 +110,17 @@ class Streamer:
                         break
                     yield chunk
             finally:
-                if proc.returncode is None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-                await proc.wait()
-                err = (await proc.stderr.read()).decode(errors="replace").strip()
-                if err and proc.returncode not in (0, -signal.SIGTERM):
-                    log.info("stream %s stderr: %s", video_id, err[-300:])
+                # SIGKILL the whole group (bash, yt-dlp, yt-dlp's ffmpeg, our
+                # ffmpeg): after the listener leaves, ffmpeg sits blocked
+                # writing to a pipe nobody reads and never acts on SIGTERM.
+                # This also runs when the response task is cancelled, so it
+                # must not await before the kill.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 log.info("stream %s closed", video_id)
+                await proc.wait()
 
         return StreamingResponse(
             body(), media_type="audio/aac", headers={"Cache-Control": "no-store", "icy-name": video_id}
