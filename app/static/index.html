@@ -44,11 +44,12 @@
   .item .t { font-weight: 600; }
   .item .s { color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis;
              display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .item.live-row { grid-template-columns: 34px 96px 1fr auto; }
-  .mark { width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: 17px; font-weight: 700;
-          line-height: 1; border: 2px solid #3a434e; background: transparent; color: #fff; }
-  .mark.on { background: var(--ok); border-color: var(--ok); }
-  .mark:hover { border-color: var(--ok); }
+  .item.live-row { grid-template-columns: 96px 1fr auto auto; }
+  .sub { min-width: 118px; padding: 8px 14px; border-radius: 999px; border: 0; font-size: 13px;
+         font-weight: 700; letter-spacing: .03em; background: #f1f1f1; color: #0f0f0f; }
+  .sub:hover { background: #d9d9d9; }
+  .sub.on { background: #2a313a; color: var(--dim); }
+  .sub.on:hover { background: #333b45; }
   .note { font-size: 13px; margin: 12px 0 0; }
   a.badge { text-decoration: none; }
   .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
@@ -126,7 +127,7 @@
         <span id="scan-status" class="muted"></span>
       </div>
       <div id="items"></div>
-      <p class="muted note">✓ = selected, so it's on the Echo. Tap a mark to select or unselect.
+      <p class="muted note">SUBSCRIBED = on the Echo. Tap the button to add or remove a channel.
         All subscriptions are checked when this page opens or you press “Check all now”;
         selected channels are also checked every 3 minutes in the background.</p>
     </div>
@@ -255,19 +256,19 @@ function renderScan() {
 function renderItems() {
   const live = S.live_all;
   $('live-count').textContent = live.length
-    ? `· ${live.length} live, ${live.filter((l) => l.checked).length} selected` : '';
+    ? `· ${live.length} live, ${live.filter((l) => l.checked).length} subscribed` : '';
   if (!live.length) {
     $('items').innerHTML = '<span class="muted">None of your subscriptions are live right now.</span>';
     return;
   }
   $('items').innerHTML = live.map((l) => `
     <div class="item live-row">
-      <button class="mark ${l.checked ? 'on' : ''}" data-id="${esc(l.channel_id)}"
-              title="${l.checked ? 'Selected: on the Echo. Tap to unselect.' : 'Not selected. Tap to put it on the Echo.'}"
-              aria-pressed="${l.checked}">${l.checked ? '✓' : ''}</button>
       <img src="${esc(l.image)}" alt="" loading="lazy">
       <div><div class="t">${esc(l.name)}</div><div class="s">${esc(l.title)}</div></div>
       <a class="badge live" href="https://www.youtube.com/watch?v=${esc(l.video_id)}" target="_blank" rel="noopener">● LIVE</a>
+      <button class="sub ${l.checked ? 'on' : ''}" data-id="${esc(l.channel_id)}"
+              title="${l.checked ? 'On the Echo. Tap to remove it.' : 'Tap to put this channel on the Echo.'}"
+              aria-pressed="${l.checked}">${l.checked ? 'SUBSCRIBED' : 'SUBSCRIBE'}</button>
     </div>`).join('');
 }
 
@@ -361,7 +362,7 @@ $('filter').onclick = (ev) => {
   renderChannels();
 };
 $('items').addEventListener('click', async (ev) => {
-  const b = ev.target.closest('.mark'); if (!b) return;
+  const b = ev.target.closest('.sub'); if (!b) return;
   const on = !b.classList.contains('on');
   b.disabled = true;
   try {
