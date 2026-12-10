@@ -20,6 +20,7 @@ from .db import DB
 from .google import Google, GoogleError, NotSignedIn
 from .poller import Poller
 from .stream import Streamer
+from .ma import MusicAssistant
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -104,6 +105,9 @@ async def lifespan(app: FastAPI):
         os.environ.get("YTR_GOOGLE_CLIENT_SECRET", ""),
     )
     app.state.poller = Poller(db, app.state.google, http, cfg)
+    app.state.ma = app.state.poller.ma = MusicAssistant(
+        db, http, os.environ.get("YTR_MA_URL", ""), os.environ.get("YTR_MA_TOKEN", ""),
+    )
     app.state.streamer = Streamer(db)
     app.state.signin_task = None
 
@@ -155,6 +159,11 @@ async def state(request: Request):
             "ytdlp": updater,
         },
         "settings": {"lookahead_hours": db.get("lookahead_hours", 24)},
+        "ma": {
+            "url": request.app.state.ma.url,
+            "configured": request.app.state.ma.configured,
+            "error": request.app.state.ma.error,
+        },
         "items": p.items,
         "scan": p.scan,
         "live_all": [
@@ -261,6 +270,25 @@ async def settings(body: SettingsIn, request: Request):
         raise HTTPException(400, "Look-ahead must be between 0 hours and 60 days")
     db.set("lookahead_hours", body.lookahead_hours)
     request.app.state.poller.poll_soon()
+    return {"ok": True}
+
+
+class MaIn(BaseModel):
+    url: str
+    token: str = ""
+
+
+@app.post("/api/ma")
+async def ma_settings(body: MaIn, request: Request):
+    """Music Assistant address and token, for artwork on the Echo."""
+    if body.url.strip() and not body.url.strip().startswith(("http://", "https://")):
+        raise HTTPException(400, "The address must start with http:// or https://")
+    ma = request.app.state.ma
+    ma.set(body.url, body.token)
+    if ma.configured:
+        await ma.sync(request.app.state.poller.items)
+        if ma.error:
+            raise HTTPException(400, ma.error)
     return {"ok": True}
 
 

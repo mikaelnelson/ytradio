@@ -142,6 +142,17 @@
         <span id="look-saved" class="muted hidden">Saved</span>
       </div>
     </div>
+    <div class="panel">
+      <label>Music Assistant (shows each stream's thumbnail on the Echo)</label>
+      <p class="muted">Create a long-lived access token in Music Assistant's settings and paste it here.
+        Live streams are saved in its Radio library while they're on the Echo, and removed when they end.</p>
+      <div class="row">
+        <input id="ma-url" type="url" placeholder="http://192.168.1.218:8095" style="width:260px">
+        <input id="ma-token" type="password" placeholder="Access token" style="width:260px">
+        <button id="save-ma">Save</button>
+        <span id="ma-status" class="muted"></span>
+      </div>
+    </div>
   </section>
 
   <section id="channels-section">
@@ -328,6 +339,9 @@ function render() {
   if (items !== lastItems) { lastItems = items; renderItems(); }
   if (chans !== lastChannels) { lastChannels = chans; renderChannels(); }
   if (document.activeElement !== $('look')) $('look').value = S.settings.lookahead_hours;
+  if (document.activeElement !== $('ma-url') && !$('ma-url').value) $('ma-url').value = S.ma.url;
+  $('ma-status').textContent = S.ma.error ? S.ma.error : (S.ma.configured ? 'Connected' : 'Not set up');
+  $('ma-token').placeholder = S.ma.configured ? 'Token saved (paste to replace)' : 'Access token';
 }
 
 async function load() {
@@ -358,6 +372,11 @@ $('save-look').onclick = (ev) => act(ev.target, async () => {
   await api('/api/settings', {lookahead_hours: Number($('look').value)});
   $('look-saved').classList.remove('hidden');
   setTimeout(() => $('look-saved').classList.add('hidden'), 2000);
+});
+$('save-ma').onclick = (ev) => act(ev.target, async () => {
+  await api('/api/ma', {url: $('ma-url').value, token: $('ma-token').value});
+  $('ma-token').value = '';
+  await load();
 });
 $('per-page').value = String(perPage);
 $('per-page').onchange = () => {

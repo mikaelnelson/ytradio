@@ -72,6 +72,7 @@ class Poller:
         self.db = db
         self.google = google
         self.http = http
+        self.ma = None  # MusicAssistant, set by main
         self.cfg = cfg
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
@@ -146,6 +147,8 @@ class Poller:
         self.status["live"] = sum(1 for i in self.items if i["state"] == "live")
         self.status["upcoming"] = sum(1 for i in self.items if i["state"] == "upcoming")
         await self.push()
+        if self.ma is not None:
+            await self.ma.sync(self.items)
 
     # discovery ----------------------------------------------------------
 
